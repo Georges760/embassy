@@ -244,11 +244,33 @@ impl<'a> TcpSocket<'a> {
     where
         T: Into<IpEndpoint>,
     {
-        let local_port = self.io.stack.with_mut(|i| i.get_local_port());
+        self.connect_from(remote_endpoint, 0).await
+    }
+
+    /// Connect to a remote host from a given local endpoint.
+    ///
+    /// A local port of zero picks an ephemeral port, as [`connect`](Self::connect) does. A local
+    /// address left out is selected by the stack from the remote address; a given one must be
+    /// one of the interface's addresses, of the remote's IP version.
+    ///
+    /// Several sockets may connect from the same local port while their remote endpoints differ:
+    /// a connected socket only takes the packets of its own 4-tuple. Connecting from the local
+    /// port of an established connection, to the endpoint a peer does the same from, makes a TCP
+    /// simultaneous open, as used for NAT hole punching. Nothing checks that another socket does
+    /// not hold the same 4-tuple.
+    pub async fn connect_from<T, U>(&mut self, remote_endpoint: T, local_endpoint: U) -> Result<(), ConnectError>
+    where
+        T: Into<IpEndpoint>,
+        U: Into<IpListenEndpoint>,
+    {
+        let mut local_endpoint = local_endpoint.into();
+        if local_endpoint.port == 0 {
+            local_endpoint.port = self.io.stack.with_mut(|i| i.get_local_port());
+        }
 
         match {
             self.io
-                .with_mut(|s, i| s.connect(i.context(), remote_endpoint, local_port))
+                .with_mut(|s, i| s.connect(i.context(), remote_endpoint, local_endpoint))
         } {
             Ok(()) => {}
             Err(tcp::ConnectError::InvalidState) => return Err(ConnectError::InvalidState),
